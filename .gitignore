@@ -114,7 +114,10 @@ CLAUDE.md
 sdks/go/generator
 .pymon
 
-# wx build-image.py 运行日志（workspace 五仓 logs/ 同惯例 gitignored）
+# 本地发布环境残留（构建入口/env.py 已迁 kailash 仓 forks/hatchet/，本地按该目录 README
+# 把 env 四件复制进本 checkout 自举；.env.local 带真实凭证，禁入 git）
+.env.local
+venv/
 logs/
 run-loadtest.sh
 run-local-loadtest.sh
