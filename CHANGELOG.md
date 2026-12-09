@@ -1,3 +1,12 @@
+## [0.109.10] - 2026-09-25
+
+> wxcount fork baseline marker, not an upstream entry. Upstream added no CHANGELOG entry for
+> 0.107.1-0.109.10, so the next heading below understates this fork line's engine version. This line
+> is based on upstream tag `v0.109.10` plus upstream `main` through #5055 (5 commits after the tag).
+> The wxcount release build reads the first `## [X.Y.Z]` heading of this file as the upstream version
+> (image tag `v<X.Y.Z>-wx.<n>` and the binary `VERSION` stamp). When a new `wx/vX.Y.Z` branch is cut
+> from a newer upstream baseline, make the marker name that baseline.
+
 ## [0.107.0] - 2026-09-15
 
 Hatchet v0.107.0 adds a local MCP server to the CLI. It also introduces some performance and query optimizations.
