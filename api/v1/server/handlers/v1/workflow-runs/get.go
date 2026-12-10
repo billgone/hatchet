@@ -31,7 +31,7 @@ func (t *V1WorkflowRunsService) V1WorkflowRunGet(ctx echo.Context, request gen.V
 
 	requestContext := ctx.Request().Context()
 
-	includeOrchestratorEvents := request.Params.IncludeOrchestratorEvents != nil && *request.Params.IncludeOrchestratorEvents
+	includeOrchestratorEvents := includeOrchestratorEventsParam(request.Params.IncludeOrchestratorEvents)
 
 	details, err := t.getWorkflowRunDetails(
 		requestContext,
@@ -66,6 +66,8 @@ func (t *V1WorkflowRunsService) getWorkflowRunDetails(
 		tenantId,
 		workflowRunId,
 		includeOrchestratorEvents,
+		nil,
+		nil,
 	)
 
 	if err != nil {

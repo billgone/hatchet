@@ -322,6 +322,12 @@ listTaskEventsForWorkflowRun:
         schema:
           type: integer
           format: int64
+      - description: Whether to include the DAG orchestrator's task events, which are hidden by default
+        in: query
+        name: includeOrchestratorEvents
+        required: false
+        schema:
+          type: boolean
       - description: The workflow run id to find runs for
         in: path
         name: v1-workflow-run

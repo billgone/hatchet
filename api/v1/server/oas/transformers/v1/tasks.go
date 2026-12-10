@@ -170,7 +170,6 @@ func ToTaskSummaryMany(
 
 func ToTaskRunEventMany(
 	events []*sqlcv1.ListTaskEventsRow,
-	taskExternalId uuid.UUID,
 ) gen.V1TaskEventList {
 	toReturn := make([]gen.V1TaskEvent, len(events))
 
@@ -185,10 +184,10 @@ func ToTaskRunEventMany(
 			Message:         event.AdditionalEventMessage.String,
 			Timestamp:       event.EventTimestamp.Time,
 			WorkerId:        event.WorkerID,
-			TaskId:          taskExternalId,
+			TaskId:          event.TaskExternalID,
 			RetryCount:      &retryCount,
 			Attempt:         &attempt,
-			TaskDisplayName: &event.TaskDisplayName,
+			TaskDisplayName: &event.DisplayName,
 		}
 	}
 

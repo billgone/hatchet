@@ -1774,8 +1774,8 @@ WITH aggregated_events AS (
     retry_count,
     event_type,
     durable_invocation_count,
-    MIN(event_timestamp) AS time_first_seen,
-    MAX(event_timestamp) AS time_last_seen,
+    MIN(event_timestamp)::timestamptz AS time_first_seen,
+    MAX(event_timestamp)::timestamptz AS time_last_seen,
     COUNT(*) AS count,
     MIN(id) AS first_id
   FROM v1_task_events_olap
@@ -1804,7 +1804,8 @@ SELECT
   t.worker_id,
   t.additional__event_data,
   t.additional__event_message,
-  tsk.display_name AS task_display_name
+  tsk.display_name AS display_name,
+  tsk.external_id AS task_external_id
 FROM aggregated_events a
 JOIN v1_task_events_olap t
   ON t.tenant_id = a.tenant_id
@@ -1812,13 +1813,13 @@ JOIN v1_task_events_olap t
   AND t.task_inserted_at = a.task_inserted_at
   AND t.id = a.first_id
 JOIN v1_tasks_olap tsk ON (tsk.id, tsk.inserted_at) = (t.task_id, t.task_inserted_at)
-ORDER BY a.time_first_seen DESC, t.event_timestamp DESC
-LIMIT $2::bigint OFFSET $1::bigint
+ORDER BY a.time_first_seen DESC, t.event_timestamp DESC, t.id DESC
+LIMIT $2::BIGINT OFFSET $1::BIGINT
 `
 
 type ListTaskEventsParams struct {
-	Eventoffset    int64              `json:"eventoffset"`
-	Eventlimit     int64              `json:"eventlimit"`
+	EventOffset    pgtype.Int8        `json:"eventOffset"`
+	EventLimit     pgtype.Int8        `json:"eventLimit"`
 	Tenantid       uuid.UUID          `json:"tenantid"`
 	Taskid         int64              `json:"taskid"`
 	Taskinsertedat pgtype.Timestamptz `json:"taskinsertedat"`
@@ -1831,8 +1832,8 @@ type ListTaskEventsRow struct {
 	RetryCount             int32                `json:"retry_count"`
 	EventType              V1EventTypeOlap      `json:"event_type"`
 	DurableInvocationCount int32                `json:"durable_invocation_count"`
-	TimeFirstSeen          interface{}          `json:"time_first_seen"`
-	TimeLastSeen           interface{}          `json:"time_last_seen"`
+	TimeFirstSeen          pgtype.Timestamptz   `json:"time_first_seen"`
+	TimeLastSeen           pgtype.Timestamptz   `json:"time_last_seen"`
 	Count                  int64                `json:"count"`
 	ID                     int64                `json:"id"`
 	EventTimestamp         pgtype.Timestamptz   `json:"event_timestamp"`
@@ -1843,13 +1844,18 @@ type ListTaskEventsRow struct {
 	WorkerID               *uuid.UUID           `json:"worker_id"`
 	AdditionalEventData    pgtype.Text          `json:"additional__event_data"`
 	AdditionalEventMessage pgtype.Text          `json:"additional__event_message"`
-	TaskDisplayName        string               `json:"task_display_name"`
+	DisplayName            string               `json:"display_name"`
+	TaskExternalID         uuid.UUID            `json:"task_external_id"`
 }
 
+// 时间戳并列的聚合组（大量 child 同事务完成时 event_timestamp 相同）只靠前两个键分不出
+// 先后，翻页会在并列组内重复或漏行；末尾补事件行 id（=first_id，每个聚合组取的行互不相同，
+// 结果集内唯一）把顺序钉死。与 ListTaskEventsForWorkflowRun 保持同一写法。
+// NULL（调用方不传分页）= 不限行数：LIMIT/OFFSET 为 NULL 时 PostgreSQL 返回全部行。
 func (q *Queries) ListTaskEvents(ctx context.Context, db DBTX, arg ListTaskEventsParams) ([]*ListTaskEventsRow, error) {
 	rows, err := db.Query(ctx, listTaskEvents,
-		arg.Eventoffset,
-		arg.Eventlimit,
+		arg.EventOffset,
+		arg.EventLimit,
 		arg.Tenantid,
 		arg.Taskid,
 		arg.Taskinsertedat,
@@ -1880,7 +1886,8 @@ func (q *Queries) ListTaskEvents(ctx context.Context, db DBTX, arg ListTaskEvent
 			&i.WorkerID,
 			&i.AdditionalEventData,
 			&i.AdditionalEventMessage,
-			&i.TaskDisplayName,
+			&i.DisplayName,
+			&i.TaskExternalID,
 		); err != nil {
 			return nil, err
 		}
@@ -1898,12 +1905,12 @@ WITH tasks AS (
     FROM v1_lookup_table_olap lt
     JOIN v1_dag_to_task_olap dt ON lt.dag_id = dt.dag_id AND lt.inserted_at = dt.dag_inserted_at
     WHERE
-        lt.external_id = $1::uuid
-        AND lt.tenant_id = $2::uuid
+        lt.external_id = $3::uuid
+        AND lt.tenant_id = $4::uuid
         AND (
             -- the orchestrator's self-mapping row is hidden by default once real child tasks
             -- exist, since orchestration is abstracted away from the user
-            COALESCE($3::boolean, FALSE)
+            COALESCE($5::boolean, FALSE)
             OR dt.task_id != dt.dag_id
             OR NOT EXISTS (
                 SELECT 1
@@ -1930,7 +1937,7 @@ WITH tasks AS (
     FROM v1_task_events_olap e
     JOIN tasks t ON t.task_id = e.task_id AND t.task_inserted_at = e.task_inserted_at
     WHERE
-        e.tenant_id = $2::uuid
+        e.tenant_id = $4::uuid
     GROUP BY e.tenant_id, e.task_id, e.task_inserted_at, t.dag_id, t.dag_inserted_at, e.retry_count, e.event_type, e.durable_invocation_count
 )
 SELECT
@@ -1958,10 +1965,13 @@ FROM aggregated_events a
 JOIN v1_task_events_olap e ON (e.task_id, e.task_inserted_at, e.tenant_id, e.id) = (a.task_id, a.task_inserted_at, a.tenant_id, a.first_id)
 LEFT JOIN v1_tasks_olap t ON (t.inserted_at, t.id, t.tenant_id) = (e.task_inserted_at, e.task_id, e.tenant_id)
 LEFT JOIN v1_dags_olap d ON (d.inserted_at, d.id, d.tenant_id) = (a.dag_inserted_at, a.dag_id, a.tenant_id)
-ORDER BY a.time_first_seen DESC, e.event_timestamp DESC
+ORDER BY a.time_first_seen DESC, e.event_timestamp DESC, e.id DESC
+LIMIT $2::BIGINT OFFSET $1::BIGINT
 `
 
 type ListTaskEventsForWorkflowRunParams struct {
+	EventOffset               pgtype.Int8 `json:"eventOffset"`
+	EventLimit                pgtype.Int8 `json:"eventLimit"`
 	Workflowrunid             uuid.UUID   `json:"workflowrunid"`
 	Tenantid                  uuid.UUID   `json:"tenantid"`
 	IncludeOrchestratorEvents pgtype.Bool `json:"includeOrchestratorEvents"`
@@ -1990,8 +2000,18 @@ type ListTaskEventsForWorkflowRunRow struct {
 	TaskExternalID         uuid.UUID            `json:"task_external_id"`
 }
 
+// 时间戳并列的聚合组（大量 child 同事务完成时 event_timestamp 相同）只靠前两个键分不出
+// 先后，翻页会在并列组内重复或漏行；末尾补事件行 id（=first_id，每个聚合组取的行互不相同，
+// 结果集内唯一）把顺序钉死。与 ListTaskEvents 保持同一写法。
+// NULL（调用方不传分页）= 不限行数：LIMIT/OFFSET 为 NULL 时 PostgreSQL 返回全部行。
 func (q *Queries) ListTaskEventsForWorkflowRun(ctx context.Context, db DBTX, arg ListTaskEventsForWorkflowRunParams) ([]*ListTaskEventsForWorkflowRunRow, error) {
-	rows, err := db.Query(ctx, listTaskEventsForWorkflowRun, arg.Workflowrunid, arg.Tenantid, arg.IncludeOrchestratorEvents)
+	rows, err := db.Query(ctx, listTaskEventsForWorkflowRun,
+		arg.EventOffset,
+		arg.EventLimit,
+		arg.Workflowrunid,
+		arg.Tenantid,
+		arg.IncludeOrchestratorEvents,
+	)
 	if err != nil {
 		return nil, err
 	}

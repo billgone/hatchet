@@ -284,8 +284,8 @@ WITH aggregated_events AS (
     retry_count,
     event_type,
     durable_invocation_count,
-    MIN(event_timestamp) AS time_first_seen,
-    MAX(event_timestamp) AS time_last_seen,
+    MIN(event_timestamp)::timestamptz AS time_first_seen,
+    MAX(event_timestamp)::timestamptz AS time_last_seen,
     COUNT(*) AS count,
     MIN(id) AS first_id
   FROM v1_task_events_olap
@@ -314,7 +314,8 @@ SELECT
   t.worker_id,
   t.additional__event_data,
   t.additional__event_message,
-  tsk.display_name AS task_display_name
+  tsk.display_name AS display_name,
+  tsk.external_id AS task_external_id
 FROM aggregated_events a
 JOIN v1_task_events_olap t
   ON t.tenant_id = a.tenant_id
@@ -322,8 +323,12 @@ JOIN v1_task_events_olap t
   AND t.task_inserted_at = a.task_inserted_at
   AND t.id = a.first_id
 JOIN v1_tasks_olap tsk ON (tsk.id, tsk.inserted_at) = (t.task_id, t.task_inserted_at)
-ORDER BY a.time_first_seen DESC, t.event_timestamp DESC
-LIMIT @eventLimit::bigint OFFSET @eventOffset::bigint;
+-- 时间戳并列的聚合组（大量 child 同事务完成时 event_timestamp 相同）只靠前两个键分不出
+-- 先后，翻页会在并列组内重复或漏行；末尾补事件行 id（=first_id，每个聚合组取的行互不相同，
+-- 结果集内唯一）把顺序钉死。与 ListTaskEventsForWorkflowRun 保持同一写法。
+ORDER BY a.time_first_seen DESC, t.event_timestamp DESC, t.id DESC
+-- NULL（调用方不传分页）= 不限行数：LIMIT/OFFSET 为 NULL 时 PostgreSQL 返回全部行。
+LIMIT sqlc.narg('eventLimit')::BIGINT OFFSET sqlc.narg('eventOffset')::BIGINT;
 
 -- name: ListTaskEventsForWorkflowRun :many
 WITH tasks AS (
@@ -391,7 +396,12 @@ FROM aggregated_events a
 JOIN v1_task_events_olap e ON (e.task_id, e.task_inserted_at, e.tenant_id, e.id) = (a.task_id, a.task_inserted_at, a.tenant_id, a.first_id)
 LEFT JOIN v1_tasks_olap t ON (t.inserted_at, t.id, t.tenant_id) = (e.task_inserted_at, e.task_id, e.tenant_id)
 LEFT JOIN v1_dags_olap d ON (d.inserted_at, d.id, d.tenant_id) = (a.dag_inserted_at, a.dag_id, a.tenant_id)
-ORDER BY a.time_first_seen DESC, e.event_timestamp DESC;
+-- 时间戳并列的聚合组（大量 child 同事务完成时 event_timestamp 相同）只靠前两个键分不出
+-- 先后，翻页会在并列组内重复或漏行；末尾补事件行 id（=first_id，每个聚合组取的行互不相同，
+-- 结果集内唯一）把顺序钉死。与 ListTaskEvents 保持同一写法。
+ORDER BY a.time_first_seen DESC, e.event_timestamp DESC, e.id DESC
+-- NULL（调用方不传分页）= 不限行数：LIMIT/OFFSET 为 NULL 时 PostgreSQL 返回全部行。
+LIMIT sqlc.narg('eventLimit')::BIGINT OFFSET sqlc.narg('eventOffset')::BIGINT;
 
 -- name: PopulateSingleTaskRunData :one
 WITH selected_retry_count AS (

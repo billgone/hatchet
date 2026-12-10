@@ -258,7 +258,8 @@ type OLAPRepository interface {
 	ListTasks(ctx context.Context, tenantId uuid.UUID, opts ListTaskRunOpts) ([]*TaskWithPayloads, int, error)
 	ListWorkflowRuns(ctx context.Context, tenantId uuid.UUID, opts ListWorkflowRunOpts) ([]*WorkflowRunData, int, error)
 	ListTaskRunEvents(ctx context.Context, tenantId uuid.UUID, taskId int64, taskInsertedAt pgtype.Timestamptz, limit, offset *int64) ([]*sqlcv1.ListTaskEventsRow, error)
-	ListTaskRunEventsByWorkflowRunId(ctx context.Context, tenantId uuid.UUID, workflowRunId uuid.UUID, includeOrchestratorEvents bool) ([]*TaskEventWithPayloads, error)
+	ListTaskRunEventsByWorkflowRunId(ctx context.Context, tenantId uuid.UUID, workflowRunId uuid.UUID, includeOrchestratorEvents bool, limit, offset *int64) ([]*TaskEventWithPayloads, error)
+	ListTaskRunEventsByTaskId(ctx context.Context, tenantId uuid.UUID, taskId int64, taskInsertedAt pgtype.Timestamptz, limit, offset *int64) ([]*TaskEventWithPayloads, error)
 	ListWorkflowRunDisplayNames(ctx context.Context, tenantId uuid.UUID, externalIds []uuid.UUID) ([]*sqlcv1.ListWorkflowRunDisplayNamesRow, error)
 	ReadTaskRunMetrics(ctx context.Context, tenantId uuid.UUID, opts ReadTaskRunMetricsOpts) ([]TaskRunMetric, error)
 	CreateTasks(ctx context.Context, tenantId uuid.UUID, tasks []*V1TaskWithPayload) (*StatusUpdateResult, map[uuid.UUID]struct{}, error)
@@ -1588,12 +1589,8 @@ func (r *OLAPRepositoryImpl) ListTaskRunEvents(ctx context.Context, tenantId uui
 		Tenantid:       tenantId,
 		Taskid:         taskId,
 		Taskinsertedat: taskInsertedAt,
-	}
-	if limit != nil {
-		args.Eventlimit = *limit
-	}
-	if offset != nil {
-		args.Eventoffset = *offset
+		EventLimit:     sqlchelpers.ToBigInt(limit),
+		EventOffset:    sqlchelpers.ToBigInt(offset),
 	}
 	rows, err := r.queries.ListTaskEvents(ctx, r.readPool, args)
 
@@ -1604,17 +1601,49 @@ func (r *OLAPRepositoryImpl) ListTaskRunEvents(ctx context.Context, tenantId uui
 	return rows, nil
 }
 
-func (r *OLAPRepositoryImpl) ListTaskRunEventsByWorkflowRunId(ctx context.Context, tenantId uuid.UUID, workflowRunId uuid.UUID, includeOrchestratorEvents bool) ([]*TaskEventWithPayloads, error) {
+func (r *OLAPRepositoryImpl) ListTaskRunEventsByWorkflowRunId(ctx context.Context, tenantId uuid.UUID, workflowRunId uuid.UUID, includeOrchestratorEvents bool, limit *int64, offset *int64) ([]*TaskEventWithPayloads, error) {
 	rows, err := r.queries.ListTaskEventsForWorkflowRun(ctx, r.readPool, sqlcv1.ListTaskEventsForWorkflowRunParams{
 		Tenantid:                  tenantId,
 		Workflowrunid:             workflowRunId,
 		IncludeOrchestratorEvents: sqlchelpers.BoolFromBoolean(includeOrchestratorEvents),
+		EventLimit:                sqlchelpers.ToBigInt(limit),
+		EventOffset:               sqlchelpers.ToBigInt(offset),
 	})
 
 	if err != nil {
 		return nil, err
 	}
 
+	return r.taskEventsWithPayloads(ctx, tenantId, rows)
+}
+
+// ListTaskRunEventsByTaskId 是 task 形态 run（v1_lookup_table_olap.dag_id 为 NULL 的
+// 单任务 run）的事件查询：DAG 查询只走 v1_dag_to_task_olap，对这种 run 永远返回空，
+// 必须按 task 自己的 (taskId, taskInsertedAt) 查。ListTaskEvents 的输出列与 DAG 查询
+// ListTaskEventsForWorkflowRun 完全一致（task 形态 run 与其唯一 task 同 external id，
+// tsk.external_id 就是 run id），行结果直接类型转换成 DAG 查询行形状，使两种 run 形态
+// 共享同一条响应转换与 payload 权限路径。将来任一查询加列而另一条没加，类型转换会在
+// 编译期报错，不会静默丢字段。
+func (r *OLAPRepositoryImpl) ListTaskRunEventsByTaskId(ctx context.Context, tenantId uuid.UUID, taskId int64, taskInsertedAt pgtype.Timestamptz, limit *int64, offset *int64) ([]*TaskEventWithPayloads, error) {
+	rows, err := r.ListTaskRunEvents(ctx, tenantId, taskId, taskInsertedAt, limit, offset)
+
+	if err != nil {
+		return nil, err
+	}
+
+	eventRows := make([]*sqlcv1.ListTaskEventsForWorkflowRunRow, 0, len(rows))
+
+	for _, row := range rows {
+		eventRows = append(eventRows, (*sqlcv1.ListTaskEventsForWorkflowRunRow)(row))
+	}
+
+	return r.taskEventsWithPayloads(ctx, tenantId, eventRows)
+}
+
+// taskEventsWithPayloads 批量取回事件 payload 并包装成 TaskEventWithPayloads。payload
+// 主体从 v1_payloads_olap 读（事件行 output 列对非缓存事件只是 "{}" 占位，真实输出在
+// payload 表），读不到时回落行内 output。
+func (r *OLAPRepositoryImpl) taskEventsWithPayloads(ctx context.Context, tenantId uuid.UUID, rows []*sqlcv1.ListTaskEventsForWorkflowRunRow) ([]*TaskEventWithPayloads, error) {
 	retrievePayloadOpts := make([]ReadOLAPPayloadOpts, len(rows))
 
 	for i, row := range rows {
