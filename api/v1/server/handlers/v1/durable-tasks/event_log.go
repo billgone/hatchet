@@ -67,6 +67,14 @@ func toDurableEventLogEntries(entries []*sqlcv1.ListDurableEventLogForTaskRow) [
 			entry.SatisfiedAt = &e.SatisfiedAt.Time
 		}
 
+		// kind 为 WAIT_FOR（Go 常量 V1DurableEventLogKindWAITFOR）的条目，triggered_at 与
+		// match 注册在同一事务提交；只有这个时刻之后，调用方才应该把等待视为「已经可以
+		// 接收事件」。其他 kind 不使用这个字段。
+		if e.Kind == sqlcv1.V1DurableEventLogKindWAITFOR && e.TriggeredAt.Valid {
+			registeredAt := e.TriggeredAt.Time
+			entry.RegisteredAt = &registeredAt
+		}
+
 		if len(e.WaitData) > 0 {
 			entry.WaitData = toGenWaitData(e.WaitData)
 		}
