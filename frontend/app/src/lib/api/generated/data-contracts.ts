@@ -848,6 +848,11 @@ export interface V1DurableEventLogEntry {
    * @format date-time
    */
   insertedAt: string;
+  /**
+   * For WAIT_FOR entries, the start time of the transaction that registered the wait conditions (PostgreSQL NOW()). The field only becomes visible once that transaction has committed: a non-null value means the conditions are registered and the wait can receive events, while a missing value means the caller must not treat the wait as ready yet. Not used for other entry kinds.
+   * @format date-time
+   */
+  registeredAt?: string;
   /** A user-provided message or label, sent when establishing a durable wait. */
   userMessage?: string;
   /**

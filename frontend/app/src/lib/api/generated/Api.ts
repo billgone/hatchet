@@ -764,6 +764,8 @@ export class Api<
        * @format int64
        */
       limit?: number;
+      /** Whether to include the DAG orchestrator's task events, which are hidden by default */
+      includeOrchestratorEvents?: boolean;
     },
     params: RequestParams = {},
   ) =>
@@ -1937,6 +1939,23 @@ export class Api<
       secure: true,
       type: ContentType.Json,
       format: "json",
+      ...params,
+      xResources: ["tenant"],
+    }), { resources: new Set<string>(["tenant"]) });
+  /**
+   * @description Soft delete a tenant
+   *
+   * @tags Tenant
+   * @name TenantDelete
+   * @summary Delete tenant
+   * @request DELETE:/api/v1/tenants/{tenant}
+   * @secure
+   */
+  tenantDelete = Object.assign((tenant: string, params: RequestParams = {}) =>
+    this.request<void, APIError | APIErrors>({
+      path: `/api/v1/tenants/${tenant}`,
+      method: "DELETE",
+      secure: true,
       ...params,
       xResources: ["tenant"],
     }), { resources: new Set<string>(["tenant"]) });

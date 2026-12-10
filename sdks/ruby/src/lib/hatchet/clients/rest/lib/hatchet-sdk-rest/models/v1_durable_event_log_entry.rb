@@ -40,6 +40,9 @@ module HatchetSdkRest
     # When this entry was satisfied, if it has been satisfied.
     attr_accessor :satisfied_at
 
+    # For WAIT_FOR entries, the start time of the transaction that registered the wait conditions (PostgreSQL NOW()). The field only becomes visible once that transaction has committed: a non-null value means the conditions are registered and the wait can receive events, while a missing value means the caller must not treat the wait as ready yet. Not used for other entry kinds.
+    attr_accessor :registered_at
+
     # A user-provided message or label, sent when establishing a durable wait.
     attr_accessor :user_message
 
@@ -77,6 +80,7 @@ module HatchetSdkRest
         :'task_display_name' => :'taskDisplayName',
         :'wait_data' => :'waitData',
         :'satisfied_at' => :'satisfiedAt',
+        :'registered_at' => :'registeredAt',
         :'user_message' => :'userMessage'
       }
     end
@@ -103,6 +107,7 @@ module HatchetSdkRest
         :'task_display_name' => :'String',
         :'wait_data' => :'Array<V1WaitItem>',
         :'satisfied_at' => :'Time',
+        :'registered_at' => :'Time',
         :'user_message' => :'String'
       }
     end
@@ -179,6 +184,10 @@ module HatchetSdkRest
 
       if attributes.key?(:'satisfied_at')
         self.satisfied_at = attributes[:'satisfied_at']
+      end
+
+      if attributes.key?(:'registered_at')
+        self.registered_at = attributes[:'registered_at']
       end
 
       if attributes.key?(:'user_message')
@@ -338,6 +347,7 @@ module HatchetSdkRest
           task_display_name == o.task_display_name &&
           wait_data == o.wait_data &&
           satisfied_at == o.satisfied_at &&
+          registered_at == o.registered_at &&
           user_message == o.user_message
     end
 
@@ -350,7 +360,7 @@ module HatchetSdkRest
     # Calculates hash code according to all attributes.
     # @return [Integer] Hash code
     def hash
-      [node_id, branch_id, kind, is_satisfied, inserted_at, task_external_id, task_display_name, wait_data, satisfied_at, user_message].hash
+      [node_id, branch_id, kind, is_satisfied, inserted_at, task_external_id, task_display_name, wait_data, satisfied_at, registered_at, user_message].hash
     end
 
     # Builds the object from hash

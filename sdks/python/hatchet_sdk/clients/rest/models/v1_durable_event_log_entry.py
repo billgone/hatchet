@@ -53,6 +53,11 @@ class V1DurableEventLogEntry(BaseModel):
     inserted_at: datetime = Field(
         description="When this entry was inserted.", alias="insertedAt"
     )
+    registered_at: Optional[datetime] = Field(
+        default=None,
+        description="For WAIT_FOR entries, the start time of the transaction that registered the wait conditions (PostgreSQL NOW()). The field only becomes visible once that transaction has committed: a non-null value means the conditions are registered and the wait can receive events, while a missing value means the caller must not treat the wait as ready yet. Not used for other entry kinds.",
+        alias="registeredAt",
+    )
     user_message: Optional[StrictStr] = Field(
         default=None,
         description="A user-provided message or label, sent when establishing a durable wait.",
@@ -76,6 +81,7 @@ class V1DurableEventLogEntry(BaseModel):
         "isSatisfied",
         "satisfiedAt",
         "insertedAt",
+        "registeredAt",
         "userMessage",
         "taskExternalId",
         "taskDisplayName",
@@ -149,6 +155,7 @@ class V1DurableEventLogEntry(BaseModel):
                 "isSatisfied": obj.get("isSatisfied"),
                 "satisfiedAt": obj.get("satisfiedAt"),
                 "insertedAt": obj.get("insertedAt"),
+                "registeredAt": obj.get("registeredAt"),
                 "userMessage": obj.get("userMessage"),
                 "taskExternalId": obj.get("taskExternalId"),
                 "taskDisplayName": obj.get("taskDisplayName"),

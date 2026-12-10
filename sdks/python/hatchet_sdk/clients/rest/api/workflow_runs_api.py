@@ -2981,6 +2981,12 @@ class WorkflowRunsApi:
         limit: Annotated[
             Optional[StrictInt], Field(description="The number to limit by")
         ] = None,
+        include_orchestrator_events: Annotated[
+            Optional[StrictBool],
+            Field(
+                description="Whether to include the DAG orchestrator's task events, which are hidden by default"
+            ),
+        ] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -3003,6 +3009,8 @@ class WorkflowRunsApi:
         :type offset: int
         :param limit: The number to limit by
         :type limit: int
+        :param include_orchestrator_events: Whether to include the DAG orchestrator's task events, which are hidden by default
+        :type include_orchestrator_events: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -3029,6 +3037,7 @@ class WorkflowRunsApi:
             v1_workflow_run=v1_workflow_run,
             offset=offset,
             limit=limit,
+            include_orchestrator_events=include_orchestrator_events,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -3068,6 +3077,12 @@ class WorkflowRunsApi:
         limit: Annotated[
             Optional[StrictInt], Field(description="The number to limit by")
         ] = None,
+        include_orchestrator_events: Annotated[
+            Optional[StrictBool],
+            Field(
+                description="Whether to include the DAG orchestrator's task events, which are hidden by default"
+            ),
+        ] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -3090,6 +3105,8 @@ class WorkflowRunsApi:
         :type offset: int
         :param limit: The number to limit by
         :type limit: int
+        :param include_orchestrator_events: Whether to include the DAG orchestrator's task events, which are hidden by default
+        :type include_orchestrator_events: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -3116,6 +3133,7 @@ class WorkflowRunsApi:
             v1_workflow_run=v1_workflow_run,
             offset=offset,
             limit=limit,
+            include_orchestrator_events=include_orchestrator_events,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -3155,6 +3173,12 @@ class WorkflowRunsApi:
         limit: Annotated[
             Optional[StrictInt], Field(description="The number to limit by")
         ] = None,
+        include_orchestrator_events: Annotated[
+            Optional[StrictBool],
+            Field(
+                description="Whether to include the DAG orchestrator's task events, which are hidden by default"
+            ),
+        ] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -3177,6 +3201,8 @@ class WorkflowRunsApi:
         :type offset: int
         :param limit: The number to limit by
         :type limit: int
+        :param include_orchestrator_events: Whether to include the DAG orchestrator's task events, which are hidden by default
+        :type include_orchestrator_events: bool
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -3203,6 +3229,7 @@ class WorkflowRunsApi:
             v1_workflow_run=v1_workflow_run,
             offset=offset,
             limit=limit,
+            include_orchestrator_events=include_orchestrator_events,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -3225,6 +3252,7 @@ class WorkflowRunsApi:
         v1_workflow_run,
         offset,
         limit,
+        include_orchestrator_events,
         _request_auth,
         _content_type,
         _headers,
@@ -3255,6 +3283,12 @@ class WorkflowRunsApi:
         if limit is not None:
 
             _query_params.append(("limit", limit))
+
+        if include_orchestrator_events is not None:
+
+            _query_params.append(
+                ("includeOrchestratorEvents", include_orchestrator_events)
+            )
 
         # process the header parameters
         # process the form parameters

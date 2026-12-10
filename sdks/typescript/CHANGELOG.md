@@ -5,6 +5,14 @@ All notable changes to Hatchet's TypeScript SDK will be documented in this chang
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.0-alpha.2] - 2026-12-10
+
+### Added
+
+- Durable event log WAIT_FOR entries now expose `registeredAt`, the start time of the transaction that registered the wait conditions (the field is only visible once that transaction has committed), so clients can wait until a user-event condition is ready before sending the event.
+- `Api.v1WorkflowRunTaskEventsList` takes an optional `includeOrchestratorEvents` query parameter: the DAG orchestrator's task events are hidden by default and are returned only when it is set to `true`.
+- Regenerated the REST client, which adds the previously missing `tenantDelete` operation, a soft delete of a tenant.
+
 ## [1.34.0-alpha.1] - 2026-09-25
 
 ### Fixed

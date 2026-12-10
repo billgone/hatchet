@@ -5,6 +5,14 @@ All notable changes to Hatchet's Ruby SDK will be documented in this changelog.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-12-10
+
+### Added
+
+- Durable event log WAIT_FOR entries now expose `registeredAt`, the start time of the transaction that registered the wait conditions (the field is only visible once that transaction has committed), so clients can wait until a user-event condition is ready before sending the event.
+- `HatchetSdkRest::WorkflowRunsApi.v1_workflow_run_task_events_list` takes an optional `:include_orchestrator_events` query parameter: the DAG orchestrator's task events are hidden by default and are returned only when it is set to `true`.
+- Regenerated the REST client, which adds the previously missing `tenant_delete` operation (`HatchetSdkRest::TenantApi.tenant_delete`), a soft delete of a tenant.
+
 ## [0.8.0] - 2026-09-02
 
 ### Added

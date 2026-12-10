@@ -727,6 +727,7 @@ module HatchetSdkRest
     # @param [Hash] opts the optional parameters
     # @option opts [Integer] :offset The number to skip
     # @option opts [Integer] :limit The number to limit by
+    # @option opts [Boolean] :include_orchestrator_events Whether to include the DAG orchestrator&#39;s task events, which are hidden by default
     # @return [V1TaskEventList]
     def v1_workflow_run_task_events_list(v1_workflow_run, opts = {})
       data, _status_code, _headers = v1_workflow_run_task_events_list_with_http_info(v1_workflow_run, opts)
@@ -739,6 +740,7 @@ module HatchetSdkRest
     # @param [Hash] opts the optional parameters
     # @option opts [Integer] :offset The number to skip
     # @option opts [Integer] :limit The number to limit by
+    # @option opts [Boolean] :include_orchestrator_events Whether to include the DAG orchestrator&#39;s task events, which are hidden by default
     # @return [Array<(V1TaskEventList, Integer, Hash)>] V1TaskEventList data, response status code and response headers
     def v1_workflow_run_task_events_list_with_http_info(v1_workflow_run, opts = {})
       if @api_client.config.debugging
@@ -763,6 +765,7 @@ module HatchetSdkRest
       query_params = opts[:query_params] || {}
       query_params[:'offset'] = opts[:'offset'] if !opts[:'offset'].nil?
       query_params[:'limit'] = opts[:'limit'] if !opts[:'limit'].nil?
+      query_params[:'includeOrchestratorEvents'] = opts[:'include_orchestrator_events'] if !opts[:'include_orchestrator_events'].nil?
 
       # header parameters
       header_params = opts[:header_params] || {}
