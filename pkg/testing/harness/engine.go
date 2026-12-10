@@ -22,14 +22,37 @@ import (
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
+	"github.com/hatchet-dev/hatchet/api/v1/server/run"
 	"github.com/hatchet-dev/hatchet/cmd/hatchet-admin/cli/seed"
 	"github.com/hatchet-dev/hatchet/cmd/hatchet-engine/engine"
 	"github.com/hatchet-dev/hatchet/cmd/hatchet-migrate/migrate"
 	"github.com/hatchet-dev/hatchet/pkg/config/database"
 	"github.com/hatchet-dev/hatchet/pkg/config/loader"
+	"github.com/hatchet-dev/hatchet/pkg/config/server"
 	"github.com/hatchet-dev/hatchet/pkg/encryption"
 	"github.com/hatchet-dev/hatchet/pkg/random"
 )
+
+var (
+	// apiServerCfg 是 TESTING_API_PORT 门控启动的 REST API server 的 server 配置；未启动时为 nil。
+	// 测试可直接复用它做 JWT 铸造和 repository 操作，不必再自建一份 server 配置
+	// （自建的那份泄漏后台 goroutine，harness 的 os.Exit 收尾也跑不到它的 cleanup）。
+	apiServerCfg *server.ServerConfig
+
+	// defaultTenantID 是种子数据的默认租户 id，startEngine 在铸 API token 时解析出来。
+	defaultTenantID uuid.UUID
+)
+
+// APIServerConfig 返回 harness 启动的 REST API server 的配置；未启用 API server
+// （TESTING_API_PORT 未设置）时返回 nil。
+func APIServerConfig() *server.ServerConfig {
+	return apiServerCfg
+}
+
+// DefaultTenantID 返回种子数据的默认租户 id。
+func DefaultTenantID() uuid.UUID {
+	return defaultTenantID
+}
 
 func getEnvConfig() (string, bool, string, bool, bool) {
 	// Get migration strategy: penultimate or latest
@@ -54,6 +77,22 @@ func getEnvConfig() (string, bool, string, bool, bool) {
 	pgBouncerEnabled := strings.ToLower(os.Getenv("TESTING_MATRIX_PGBOUNCER_ENABLED")) == "true"
 
 	return migrateStrategy, rabbitmqEnabled, pgVersion, isOptimistic, pgBouncerEnabled
+}
+
+// testingAPIPort 读取测试专用开关 TESTING_API_PORT：未设置时返回 enabled=false；
+// 设置了但不是 1-65535 内的整数时返回错误，调用方 fail-fast 而不是静默跳过 API 启动。
+func testingAPIPort() (int, bool, error) {
+	raw := os.Getenv("TESTING_API_PORT")
+	if raw == "" {
+		return 0, false, nil
+	}
+
+	port, err := strconv.Atoi(raw)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, false, fmt.Errorf("invalid TESTING_API_PORT %q", raw)
+	}
+
+	return port, true, nil
 }
 
 func RunTestWithEngine(m *testing.M) {
@@ -205,6 +244,7 @@ func startEngine() func() {
 	if err != nil {
 		log.Fatalf("failed to parse default tenant ID: %v", err)
 	}
+	defaultTenantID = tenantUUID
 	setAPIToken(ctx, cf, tenantUUID)
 
 	// Switch to PgBouncer for the engine if enabled
@@ -219,6 +259,51 @@ func startEngine() func() {
 		engineCh <- engine.Run(ctx, cf, engine.DefaultVersion)
 	}()
 
+	var apiCleanup func() error
+
+	// TESTING_API_PORT 是测试专用开关：设了它才在这里启动 REST API，端口也取它的值
+	// （写进 SERVER_PORT 是因为 server 配置从 SERVER_PORT 读端口）。开关只认
+	// TESTING_API_PORT，所以外部环境已经设了 SERVER_PORT 时，不会因此多启动一个 API。
+	if apiPort, enabled, err := testingAPIPort(); err != nil {
+		log.Fatalf("%v", err)
+	} else if enabled {
+		apiPortStr := strconv.Itoa(apiPort)
+		os.Setenv("SERVER_PORT", apiPortStr)
+
+		apiConfigCleanup, apiServer, err := cf.CreateServerFromConfig("testing")
+		if err != nil {
+			log.Fatalf("failed to create server config for API: %v", err)
+		}
+		apiServerCfg = apiServer
+
+		// NewAPIServer(...).Run() 的失败形态有两种（run.go 基线行为）：配置装配类错误
+		// 经返回值 err 报出（走下面的 log.Fatalf）；端口被占用这类监听错误发生在 Run
+		// 内部起的 goroutine 里，形态是 panic 直接带走测试进程，不经过这里——所以
+		// TestMain 用 freePort() 选端口后仍有一个「选完到监听之间被抢占」的小窗口。
+		// 返回的 cleanup 调 e.Shutdown(context.Background())，没有超时：只要有请求
+		// 一直不结束，收尾清理就会一直等（基线签名如此）。
+		runnerCleanup, err := run.NewAPIServer(apiServer).Run()
+		if err != nil {
+			log.Fatalf("failed to start API server: %v", err)
+		}
+		if readyErr := waitAPIReady(apiPort); readyErr != nil {
+			log.Fatalf("failed to wait for the API server to become ready: %v", readyErr)
+		}
+		log.Printf("REST API server started on port %d", apiPort)
+
+		apiCleanup = func() error {
+			if err := runnerCleanup(); err != nil {
+				return err
+			}
+			// cleanup 只覆盖 echo / 控制器层；仓库层的后台 goroutine（如租户限额计量
+			// flusher）挂在 Layer.Disconnect 上，必须显式调用，否则 goleak 会报泄漏。
+			if err := apiConfigCleanup(); err != nil {
+				return err
+			}
+			return apiServer.Disconnect()
+		}
+	}
+
 	// Return a cleanup function that properly handles shutdown
 	return func() {
 		cancel()
@@ -227,6 +312,14 @@ func startEngine() func() {
 
 		if err != nil {
 			log.Fatalf("failed to run engine: %v", err)
+		}
+
+		if apiCleanup != nil {
+			err = apiCleanup()
+
+			if err != nil {
+				log.Fatalf("failed to cleanup API server: %v", err)
+			}
 		}
 
 		if pgBouncerEnabled {
@@ -588,6 +681,36 @@ func WaitEngineReady(ctx context.Context, timeout time.Duration) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-ticker.C:
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil) // #nosec G704 -- host is hardcoded to localhost, only the port varies
+			resp, err := http.DefaultClient.Do(req)                              //nolint:gosec
+			if err != nil {
+				continue
+			}
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return nil
+			}
+		}
+	}
+}
+
+// waitAPIReady 轮询 API server 的 /api/live（无鉴权路由），直到 echo 完成监听。
+// startEngine 在返回前调用它，保证测试开跑时 REST API 已可接受请求。
+// 30 秒内没有等到 200 就返回错误，怎么处理由调用方决定。
+func waitAPIReady(apiPort int) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	addr := fmt.Sprintf("http://localhost:%d/api/live", apiPort) // #nosec G704 -- host is hardcoded to localhost, only the port varies
+
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("API server on port %d did not become ready in time: %w", apiPort, ctx.Err())
 		case <-ticker.C:
 			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil) // #nosec G704 -- host is hardcoded to localhost, only the port varies
 			resp, err := http.DefaultClient.Do(req)                              //nolint:gosec
